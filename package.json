@@ -1,0 +1,50 @@
+{
+  "name": "tracefolio",
+  "version": "1.0.0",
+  "description": "把散落的代码，自动变成拿得出手的作品证据",
+  "main": "src/main.js",
+  "author": "代鱼",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "pack": "electron-builder --dir",
+    "dist": "electron-builder --win portable"
+  },
+  "devDependencies": {
+    "electron": "45.8.3",
+    "electron-builder": "26.18.0"
+  },
+  "overrides": {
+    "image-size": "2.4.0",
+    "tar": "8.2.3",
+    "minimatch": "11.0.31",
+    "semver": "7.8.6"
+  },
+  "build": {
+    "appId": "online.daihao.tracefolio",
+    "productName": "迹线 Tracefolio",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "win": {
+      "icon": "assets/icon.ico",
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "迹线-Tracefolio-${version}-portable.exe"
+    },
+    "portable": {
+      "artifactName": "迹线-Tracefolio-${version}-portable.exe"
+    }
+  }
+}
