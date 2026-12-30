@@ -74,11 +74,12 @@ const relativeDate = (value) => {
 };
 const greeting = () => {
   const hour = new Date().getHours();
-  if (hour < 6) return '夜深了，代鱼';
-  if (hour < 11) return '早上好，代鱼';
-  if (hour < 14) return '中午好，代鱼';
-  if (hour < 18) return '下午好，代鱼';
-  return '晚上好，代鱼';
+  const name = state.data?.settings.githubAccount?.login || state.data?.settings.profileName || '开发者';
+  if (hour < 6) return `夜深了，${name}`;
+  if (hour < 11) return `早上好，${name}`;
+  if (hour < 14) return `中午好，${name}`;
+  if (hour < 18) return `下午好，${name}`;
+  return `晚上好，${name}`;
 };
 const avatarColor = (name) => {
   const palettes = [
@@ -186,7 +187,7 @@ function renderOverview() {
     </section>
 
     <section class="stats-grid">
-      <div class="stat-card"><div class="stat-top"><span>已发现项目</span><div class="stat-icon">${icon('folder')}</div></div><div class="stat-value">${projects.length}<small>个</small></div><div class="stat-note">来自 ${state.data.settings.roots.length} 个项目根目录</div></div>
+      <div class="stat-card"><div class="stat-top"><span>已发现项目</span><div class="stat-icon">${icon('folder')}</div></div><div class="stat-value">${projects.length}<small>个</small></div><div class="stat-note">${projects.filter(p => p.source === 'github').length} 个 GitHub 仓库 · ${projects.filter(p => p.source !== 'github').length} 个本地仓库</div></div>
       <div class="stat-card"><div class="stat-top"><span>累计真实提交</span><div class="stat-icon">${icon('git')}</div></div><div class="stat-value">${commits.toLocaleString()}<small>次</small></div><div class="stat-note positive">不是自述，是 Git 记录</div></div>
       <div class="stat-card"><div class="stat-top"><span>近两周活跃</span><div class="stat-icon">${icon('activity')}</div></div><div class="stat-value">${active}<small>个</small></div><div class="stat-note">${projects.length ? `占全部项目的 ${Math.round(active / projects.length * 100)}%` : '等待扫描项目'}</div></div>
       <div class="stat-card"><div class="stat-top"><span>平均工程成熟度</span><div class="stat-icon">${icon('layers')}</div></div><div class="stat-value">${maturity}<small>/ 100</small></div><div class="stat-note">${projects.length ? 'README、测试、CI、版本等 9 项信号' : '扫描后自动评估'}</div></div>
@@ -244,7 +245,7 @@ function getFilteredProjects() {
 function renderProjects() {
   const projects = getFilteredProjects();
   return `
-    <section class="page-heading"><div><h1>项目作品</h1><p>不是项目清单，是你已经做成过什么的证据库。</p></div><div class="heading-actions"><button class="button secondary" data-action="export-resume">${icon('download')}导出履历</button><button class="button primary" data-action="add-project">${icon('plus')}添加项目</button></div></section>
+    <section class="page-heading"><div><h1>项目作品</h1><p>不是项目清单，是你已经做成过什么的证据库。</p></div><div class="heading-actions"><button class="button secondary" data-action="github">${icon('git')}${state.data.settings.githubAccount ? '同步 GitHub' : '连接 GitHub'}</button><button class="button secondary" data-action="export-resume">${icon('download')}导出履历</button><button class="button primary" data-action="add-project">${icon('plus')}添加项目</button></div></section>
     <div class="toolbar">
       <div class="search-box"><span>${icon('search')}</span><input id="projectSearch" placeholder="搜索项目、技术栈或路径…" value="${esc(state.search)}" /></div>
       <div class="filter-tabs">${[['all', '全部'], ['active', '活跃'], ['warm', '冷却'], ['dormant', '沉睡']].map(([key, label]) => `<button class="filter-tab ${state.status === key ? 'active' : ''}" data-filter="${key}">${label}</button>`).join('')}</div>
@@ -254,11 +255,15 @@ function renderProjects() {
     <div class="project-grid">${projects.length ? projects.map(projectCard).join('') : state.data.projects.length ? `<div class="empty-state"><div class="empty-icon">${icon('search')}</div><h3>没有匹配的项目</h3><p>换个关键词，或者切回「全部」看看。</p><button class="button secondary" data-action="clear-filters">清除筛选</button></div>` : renderInlineEmpty('你的第一个作品证据，从这里开始', '选择一个放项目代码的文件夹。迹线只会读取 Git 与技术栈信息，不会修改你的代码。', 'add-project', '添加项目文件夹')}</div>`;
 }
 
+function sourceBadge(p) {
+  return p.source === 'github' ? `<span class="chip">GitHub${p.isPrivate ? ' · 私有' : ''}${p.stars ? ` · ★ ${p.stars}` : ''}</span>` : '';
+}
+
 function projectCard(p) {
   const stack = [...p.frameworks, ...p.languages.map(l => l.name)].filter((v, i, a) => a.indexOf(v) === i);
   return `<button class="project-card" data-project="${esc(p.id)}">
     <div class="project-card-head">${avatar(p.name)}${statusPill(p.status)}</div>
-    <h3>${esc(p.name)}</h3><div class="project-card-desc">${esc(p.description)}</div>
+    <h3>${esc(p.name)}</h3>${sourceBadge(p)}<div class="project-card-desc">${esc(p.description)}</div>
     <div class="stack-chips">${stack.slice(0, 3).map(s => `<span class="chip">${esc(s)}</span>`).join('')}${stack.length > 3 ? `<span class="chip more">+${stack.length - 3}</span>` : ''}${!stack.length ? '<span class="chip">技术栈待识别</span>' : ''}</div>
     <div class="project-card-stats"><span>${icon('git')}${p.commitCount} 次提交</span><span>${icon('clock')}${esc(relativeDate(p.lastCommitAt))}</span></div>
     <div class="maturity-line"><div class="maturity-label"><span>工程成熟度</span><b>${p.maturity} / 100</b></div><div class="maturity-track"><i style="width:${p.maturity}%"></i></div></div>
@@ -298,11 +303,13 @@ function renderSettings() {
     <section class="page-heading"><div><h1>设置与数据</h1><p>你的作品库由你掌控。所有数据都保存在本机。</p></div></section>
     <div class="settings-grid">
       <div class="panel">
+        <div class="settings-section"><h3>GitHub 项目</h3><p>连接后自动导入你有权访问的仓库，无需克隆到本地。与本地已有同名远程仓库自动去重。</p>${settings.githubAccount ? `<div class="root-item"><span>${icon('git')}</span><div class="root-path"><strong>${esc(settings.githubAccount.login)}</strong><span>已连接 · 上次同步 ${esc(state.data.lastGithubSyncAt ? formatDate(state.data.lastGithubSyncAt, true) : '尚未同步')}</span></div><button class="icon-btn" data-action="github" title="同步仓库">${icon('scan')}</button><button class="icon-btn" data-action="disconnect-github" title="断开连接">${icon('trash')}</button></div>` : '<div class="settings-note">尚未连接 GitHub。支持复用 GitHub CLI 登录，或使用只读 Personal Access Token。</div>'}<div class="settings-actions" style="margin-top:15px"><button class="button primary" data-action="github">${icon('git')}${settings.githubAccount ? '同步 GitHub 仓库' : '连接 GitHub'}</button></div></div>
+        <div class="settings-section"><h3>个人资料</h3><p>未连接 GitHub 时可填写展示名称，用于问候与导出的作品履历。</p><div class="settings-actions"><input id="profileNameInput" class="profile-input" maxlength="60" placeholder="开发者" value="${esc(settings.profileName || '')}" /><button class="button secondary" data-action="save-profile">保存名称</button></div></div>
         <div class="settings-section"><h3>项目根目录</h3><p>迹线会在这些文件夹中递归寻找 Git 仓库，最多向下扫描 5 层，并自动跳过依赖与构建目录。</p><div class="root-list">${settings.roots.length ? settings.roots.map(root => `<div class="root-item"><span>${icon('folder')}</span><div class="root-path"><strong>${esc(root.split(/[\\/]/).filter(Boolean).pop() || root)}</strong><span>${esc(root)}</span></div><button class="icon-btn" data-open-root="${esc(root)}" title="打开文件夹">${icon('external')}</button><button class="icon-btn" data-remove-root="${esc(root)}" title="移除目录">${icon('trash')}</button></div>`).join('') : '<div class="settings-note">尚未添加项目目录。添加后即可开始扫描。</div>'}</div><div class="settings-actions" style="margin-top:15px"><button class="button primary" data-action="add-project">${icon('plus')}添加项目目录</button><button class="button secondary" data-action="scan">${icon('scan')}重新扫描</button></div></div>
         <div class="settings-section"><h3>导出与备份</h3><p>作品履历适合直接放进简历、作品集或升学材料；备份文件用于完整迁移迹线数据。</p><div class="settings-actions"><button class="button secondary" data-action="export-resume">${icon('download')}导出 Markdown 履历</button><button class="button secondary" data-action="export-backup">${icon('shield')}备份全部数据</button><button class="button secondary" data-action="copy-resume">${icon('copy')}复制履历文本</button></div></div>
         <div class="settings-section"><h3>本地数据位置</h3><p>数据使用原子写入保存，避免进程中断导致文件损坏。</p><div class="data-path" id="dataPath">${esc(state.appInfo?.dataPath || '读取中…')}</div><button class="button ghost small" data-action="open-data-path">${icon('external')}打开数据文件夹</button></div>
       </div>
-      <aside class="panel"><div class="settings-section"><h3>隐私承诺</h3><p>迹线是一款本地优先的桌面软件。</p><div class="settings-note">${icon('shield')}<div>不读取文件正文，只读取 Git 元数据、文件名、依赖清单与 README。不上传代码，不请求远程仓库，不需要账号。</div></div></div><div class="settings-section"><h3>成熟度怎么算</h3><p>满分 100，来自 9 个可核验的工程信号。</p><div class="signal-list"><span class="signal">README 15</span><span class="signal">LICENSE 10</span><span class="signal">测试 15</span><span class="signal">CI 15</span><span class="signal">远程仓库 10</span><span class="signal">近期活跃 10</span><span class="signal">持续提交 10</span><span class="signal">技术广度 5</span><span class="signal">版本发布 10</span></div></div><div class="settings-section"><h3>关于迹线</h3><p>Version 1.0.0<br>为持续创造的人而做。</p></div></aside>
+      <aside class="panel"><div class="settings-section"><h3>隐私承诺</h3><p>迹线是一款本地优先的桌面软件。</p><div class="settings-note">${icon('shield')}<div>本地扫描只读取 Git 元数据、文件名、依赖清单与 README。连接 GitHub 后仅通过官方 API 读取你有权访问的仓库信息，不会上传本地代码。Token 使用系统加密存储。</div></div></div><div class="settings-section"><h3>成熟度怎么算</h3><p>满分 100，来自 9 个可核验的工程信号。</p><div class="signal-list"><span class="signal">README 15</span><span class="signal">LICENSE 10</span><span class="signal">测试 15</span><span class="signal">CI 15</span><span class="signal">远程仓库 10</span><span class="signal">近期活跃 10</span><span class="signal">持续提交 10</span><span class="signal">技术广度 5</span><span class="signal">版本发布 10</span></div></div><div class="settings-section"><h3>关于迹线</h3><p>Version 1.1.0<br>为持续创造的人而做。</p></div></aside>
     </div>`;
 }
 
@@ -324,17 +331,84 @@ function openProject(id) {
   drawer.className = 'drawer';
   drawer.id = 'projectDrawer';
   drawer.innerHTML = `
-    <div class="drawer-head"><div class="drawer-title">${avatar(p.name)}<div><h2>${esc(p.name)}</h2><p>${esc(p.path)}</p></div></div><button class="icon-btn" data-action="close-drawer" title="关闭">${icon('close')}</button></div>
+    <div class="drawer-head"><div class="drawer-title">${avatar(p.name)}<div><h2>${esc(p.name)}</h2><p>${esc(p.source === 'github' ? p.fullName : p.path)}</p></div></div><button class="icon-btn" data-action="close-drawer" title="关闭">${icon('close')}</button></div>
     <div class="drawer-body">
-      <div class="drawer-section"><div class="drawer-actions">${statusPill(p.status)}<span class="chip">${esc(relativeDate(p.lastCommitAt))}</span><span class="chip">${p.branch ? esc(p.branch) : '无分支'}</span></div><p style="margin-top:14px">${esc(p.description)}</p></div>
+      <div class="drawer-section"><div class="drawer-actions">${statusPill(p.status)}${sourceBadge(p)}<span class="chip">${esc(relativeDate(p.lastCommitAt))}</span><span class="chip">${p.branch ? esc(p.branch) : '无分支'}</span></div><p style="margin-top:14px">${esc(p.description)}</p></div>
       <div class="drawer-section"><h3>项目数据</h3><div class="detail-grid"><div class="detail-cell"><span>真实提交</span><b>${p.commitCount} 次</b></div><div class="detail-cell"><span>工程成熟度</span><b>${p.maturity} / 100</b></div><div class="detail-cell"><span>跟踪文件</span><b>${p.fileCount} 个</b></div><div class="detail-cell"><span>最近提交</span><b>${formatDate(p.lastCommitAt)}</b></div></div></div>
       <div class="drawer-section"><h3>技术栈</h3><div class="stack-chips">${stack.length ? stack.map(s => `<span class="chip">${esc(s)}</span>`).join('') : '<span class="chip">暂未识别</span>'}</div>${p.languages.length ? `<div class="language-legend">${p.languages.slice(0, 6).map((l, i) => `<div class="legend-row"><i class="legend-dot" style="background:${LANG_COLORS[i]}"></i><span>${esc(l.name)}</span><b>${l.percent}%</b></div>`).join('')}</div>` : ''}</div>
       <div class="drawer-section"><h3>工程信号</h3><div class="signal-list">${signals.map(([label, ok]) => `<span class="signal ${ok ? '' : 'missing'}">${ok ? '✓' : '○'} ${esc(label)}</span>`).join('')}</div>${p.missing.length ? `<p>最值得先补：${esc(p.missing.slice(0, 3).join('、'))}。</p>` : '<p>所有工程信号都已具备，可以重点打磨项目案例表达了。</p>'}</div>
       <div class="drawer-section"><h3>近期提交</h3><div class="commit-list">${p.highlights.length ? p.highlights.map(h => `<div class="commit-item"><i></i><span>${esc(h)}</span></div>`).join('') : '<p>这个仓库还没有提交记录。</p>'}</div></div>
-      <div class="drawer-section"><h3>作品链接</h3>${p.remote ? `<div class="settings-actions"><button class="button secondary small" data-open-external="${esc(p.remote)}">${icon('external')}打开远程仓库</button></div>` : '<p>尚未配置远程仓库。项目仍然可以凭本地提交记录被统计。</p>'}<div class="settings-actions" style="margin-top:10px"><button class="button secondary small" data-open-root="${esc(p.path)}">${icon('folder')}打开项目目录</button></div></div>
+      <div class="drawer-section"><h3>作品链接</h3>${p.remote ? `<div class="settings-actions"><button class="button secondary small" data-open-external="${esc(p.remote)}">${icon('external')}打开远程仓库</button></div>` : '<p>尚未配置远程仓库。项目仍然可以凭本地提交记录被统计。</p>'}${p.source !== 'github' ? `<div class="settings-actions" style="margin-top:10px"><button class="button secondary small" data-open-root="${esc(p.path)}">${icon('folder')}打开项目目录</button></div>` : p.homepage ? `<div class="settings-actions" style="margin-top:10px"><button class="button secondary small" data-open-external="${esc(p.homepage)}">${icon('external')}打开项目主页</button></div>` : ''}</div>
     </div>`;
   document.body.append(backdrop, drawer);
   hydrateIcons(drawer);
+}
+
+function openGithubModal() {
+  const backdrop = $('#modalBackdrop');
+  backdrop.hidden = false;
+  backdrop.innerHTML = `<div class="modal" role="dialog" aria-modal="true"><div class="modal-head"><div><h2>连接 GitHub</h2><p>导入仓库，让没有克隆到本机的作品也被看见。</p></div><button class="icon-btn" data-action="close-modal" title="关闭">${icon('close')}</button></div><form id="githubForm"><div class="modal-body"><div class="settings-note" style="margin-bottom:18px">${icon('shield')}<div>Token 只保存在本机系统加密存储中。建议创建仅需读取仓库权限的 fine-grained token，不要授予任何写权限。</div></div><div class="form-field"><label for="githubToken">Personal Access Token</label><input id="githubToken" name="token" type="password" required autocomplete="off" placeholder="github_pat_…" /></div><p style="font-size:10px;color:var(--muted);line-height:1.7">需要 Metadata: Read、Contents: Read 和 Issues: Read 权限。也可以先在电脑上运行 <code>gh auth login</code>，再回到这里自动复用登录。</p><button type="button" class="button secondary" data-action="open-token-settings">${icon('external')}创建只读 Token</button></div><div class="modal-foot"><button type="button" class="button secondary" data-action="close-modal">取消</button><button type="submit" class="button primary">${icon('git')}连接并导入</button></div></form></div>`;
+  hydrateIcons(backdrop);
+  backdrop.onclick = e => { if (e.target === backdrop) closeModal(); };
+  $('#githubForm').onsubmit = connectGithubToken;
+  setTimeout(() => $('#githubToken')?.focus(), 30);
+}
+
+async function connectGithubToken(e) {
+  e.preventDefault();
+  const input = $('#githubToken');
+  const button = e.currentTarget.querySelector('[type="submit"]');
+  button.disabled = true;
+  try {
+    const result = await window.tracefolio.connectGithubToken(input.value);
+    closeModal();
+    toast(`已连接 ${result.account.login}，开始导入仓库`);
+    await syncGithub();
+  } catch (err) { toast(err.message || '连接失败', 'error'); }
+  finally { button.disabled = false; }
+}
+
+async function openGithub() {
+  try {
+    if (!state.data.settings.githubAccount) {
+      const result = await window.tracefolio.connectGithubCli();
+      if (result.needsToken) return openGithubModal();
+      toast(`已复用 GitHub CLI 账号 ${result.account.login}`);
+    }
+    await syncGithub();
+  } catch (err) { toast(err.message || 'GitHub 连接失败', 'error'); }
+}
+
+async function syncGithub() {
+  const overlay = $('#scanOverlay');
+  const progress = $('#scanProgress');
+  const message = $('#scanMessage');
+  overlay.hidden = false;
+  $('#scanBtn').disabled = true;
+  $('#scanState').classList.add('scanning');
+  $('#scanState span').textContent = '正在同步 GitHub 仓库';
+  progress.style.width = '4%';
+  message.textContent = '读取 GitHub 账号与仓库列表…';
+  const unsubscribe = window.tracefolio.onScanProgress(p => {
+    progress.style.width = `${Math.round(p.current / Math.max(1, p.total) * 100)}%`;
+    message.textContent = `正在导入 ${p.name} · ${p.current}/${p.total}`;
+  });
+  try {
+    const result = await window.tracefolio.syncGithub();
+    state.data = await window.tracefolio.getData();
+    progress.style.width = '100%';
+    message.textContent = `完成，导入 ${result.count} 个仓库`;
+    await new Promise(resolve => setTimeout(resolve, 350));
+    render();
+    toast(`GitHub 同步完成：${result.count} 个仓库${result.skipped ? `，${result.skipped} 个本地已有项目已跳过` : ''}`);
+  } catch (err) { toast(err.message || '同步失败', 'error'); }
+  finally {
+    unsubscribe();
+    overlay.hidden = true;
+    $('#scanBtn').disabled = false;
+    $('#scanState').classList.remove('scanning');
+    $('#scanState span').textContent = state.data.lastScanAt ? `上次扫描 ${formatDate(state.data.lastScanAt, true)}` : '本地数据已就绪';
+  }
 }
 
 function closeDrawer() {
@@ -474,6 +548,24 @@ function bindViewEvents() {
 async function handleAction(action, el) {
   if (action === 'add-project') return addRoots();
   if (action === 'scan') return runScan();
+  if (action === 'github') return openGithub();
+  if (action === 'open-token-settings') return window.tracefolio.openExternal('https://github.com/settings/personal-access-tokens/new');
+  if (action === 'disconnect-github') {
+    if (!confirm('断开 GitHub 并移除已导入的 GitHub 项目？本地项目与成果证据会保留。')) return;
+    await window.tracefolio.disconnectGithub();
+    state.data = await window.tracefolio.getData();
+    render();
+    toast('已断开 GitHub，本地项目已保留');
+    return;
+  }
+  if (action === 'save-profile') {
+    const input = $('#profileNameInput');
+    state.data.settings.profileName = input.value.trim();
+    await window.tracefolio.saveData(state.data);
+    render();
+    toast('展示名称已保存');
+    return;
+  }
   if (action === 'export-resume') return exportResume();
   if (action === 'export-backup') return exportBackup();
   if (action === 'copy-resume') return copyResume();
@@ -496,6 +588,7 @@ async function init() {
   $$('.nav-item[data-view]').forEach(btn => btn.addEventListener('click', () => setView(btn.dataset.view)));
   $('#addFolderBtn').addEventListener('click', addRoots);
   $('#scanBtn').addEventListener('click', runScan);
+  $('#githubBtn span:last-child').textContent = state.data.settings.githubAccount ? '同步 GitHub' : '连接 GitHub';
 
   document.addEventListener('click', async e => {
     const project = e.target.closest('[data-project]');

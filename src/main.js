@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, clipboard } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, clipboard, safeStorage } = require('electron');
 const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
@@ -10,6 +10,11 @@ const execFileAsync = promisify(execFile);
 const DATA_FILE = process.env.TRACEFOLIO_DATA_FILE || path.join(app.getPath('userData'), 'tracefolio-data.json');
 let mainWindow;
 let scanning = false;
+let githubSyncing = false;
+
+function profileName(data) {
+  return data.settings.githubAccount?.login || data.settings.profileName || '开发者';
+}
 
 const EXT_LANGUAGE = {
   '.js': 'JavaScript', '.jsx': 'JavaScript', '.mjs': 'JavaScript', '.cjs': 'JavaScript',
@@ -41,7 +46,7 @@ function emptyData() {
   return {
     version: 1,
     createdAt: new Date().toISOString(),
-    settings: { roots: [], autoScan: false, theme: 'light' },
+    settings: { roots: [], autoScan: false, theme: 'light', githubAccount: null, githubToken: '', profileName: '' },
     projects: [],
     achievements: [],
     events: [],
@@ -278,6 +283,143 @@ async function analyzeRepo(repoPath, previous) {
   return project;
 }
 
+async function githubRequest(endpoint, token) {
+  const response = await fetch(`https://api.github.com${endpoint}`, {
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: 'application/vnd.github+json',
+      'X-GitHub-Api-Version': '2022-11-28',
+      'User-Agent': 'Tracefolio'
+    },
+    signal: AbortSignal.timeout(30000)
+  });
+  if (!response.ok) {
+    let message = `GitHub 请求失败 (${response.status})`;
+    try {
+      const body = await response.json();
+      if (body.message) message += `：${body.message}`;
+    } catch {}
+    throw new Error(message);
+  }
+  return response;
+}
+
+async function readGithubToken(data) {
+  if (!data.settings.githubToken) return '';
+  try {
+    return safeStorage.isEncryptionAvailable()
+      ? safeStorage.decryptString(Buffer.from(data.settings.githubToken, 'base64'))
+      : '';
+  } catch (err) {
+    console.error('解密 GitHub 凭证失败:', err);
+    throw new Error('无法读取 GitHub 登录凭证，请重新连接');
+  }
+}
+
+async function storeGithubToken(data, token) {
+  data.settings.githubToken = safeStorage.isEncryptionAvailable()
+    ? safeStorage.encryptString(token).toString('base64')
+    : '';
+  await saveData(data);
+}
+
+async function githubAccount(data, directToken) {
+  const token = directToken || await readGithubToken(data);
+  if (!token) return null;
+  const response = await githubRequest('/user', token);
+  const user = await response.json();
+  const account = { login: user.login, name: user.name || user.login, avatarUrl: user.avatar_url };
+  data.settings.githubAccount = account;
+  await saveData(data);
+  return account;
+}
+
+async function importGithub(data, token) {
+  const user = await (await githubRequest('/user', token)).json();
+  const localProjects = (data.projects || []).filter(p => p.source !== 'github');
+  const localRemotes = new Set(localProjects.map(p => p.remote.replace(/\.git$/, '').replace(/\/$/, '').toLowerCase()));
+  const repos = [];
+  let page = 1;
+  while (page <= 10) {
+    const response = await githubRequest(`/user/repos?per_page=100&page=${page}&affiliation=owner,collaborator,organization_member&sort=updated`, token);
+    const batch = await response.json();
+    repos.push(...batch);
+    if (batch.length < 100) break;
+    page++;
+  }
+  if (!repos.length) return { projects: [], count: 0, skipped: 0 };
+  const previous = new Map((data.projects || []).filter(p => p.source === 'github').map(p => [p.fullName, p]));
+  const projects = [];
+  let index = 0;
+  for (const repo of repos) {
+    index++;
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('scan:progress', { current: index, total: repos.length, name: repo.name });
+    }
+    if (localRemotes.has(repo.html_url.toLowerCase())) continue;
+    const old = previous.get(repo.full_name);
+    let languages = old?.languages || [];
+    if (!old || old.pushedAt !== repo.pushed_at) {
+      try {
+        const lang = await (await githubRequest(`/repos/${repo.full_name}/languages`, token)).json();
+        const total = Object.values(lang).reduce((a, b) => a + b, 0);
+        languages = Object.entries(lang).map(([name, bytes]) => ({ name, count: bytes, percent: total ? Math.round(bytes / total * 100) : 0 }))
+          .sort((a, b) => b.count - a.count);
+      } catch (err) { console.error('读取语言失败:', repo.full_name, err); }
+    }
+    let commitCount = old?.commitCount || 0;
+    if (!old || old.pushedAt !== repo.pushed_at) {
+      try {
+        const response = await githubRequest(`/repos/${repo.full_name}/commits?per_page=1`, token);
+        const link = response.headers.get('link') || '';
+        const pages = [...link.matchAll(/[?&]page=(\d+)>/g)].map(m => Number(m[1]));
+        const body = await response.json();
+        commitCount = pages.length ? Math.max(...pages) : Math.max(1, body.length);
+      } catch (err) { if (!/空仓库|\(409\)/.test(err.message)) console.error('读取提交数失败:', repo.full_name, err); }
+    }
+    let frameworks = old?.frameworks || [];
+    if (!old || old.pushedAt !== repo.pushed_at) {
+      try {
+        const response = await githubRequest(`/repos/${repo.full_name}/contents`, token);
+        if (response.status !== 404) {
+          const files = await response.json();
+          const manifest = files.find(f => /^(package\.json|requirements\.txt|pyproject\.toml|Cargo\.toml|go\.mod)$/.test(f.name));
+          if (manifest) {
+            const detail = await (await githubRequest(`/repos/${repo.full_name}/contents/${encodeURIComponent(manifest.name)}`, token)).json();
+            frameworks = frameworksFromText(Buffer.from(detail.content || '', 'base64').toString('utf8'));
+          }
+        }
+      } catch (err) { if (!/repository is empty/i.test(err.message)) console.error('读取依赖失败:', repo.full_name, err); }
+    }
+    const lastCommitAt = repo.pushed_at;
+    const ageDays = daysSince(lastCommitAt);
+    const status = statusFromDays(ageDays);
+    const hasReadme = !!repo.description || !!repo.readme;
+    const hasLicense = !!repo.license;
+    const hasCi = old?.hasCi ?? false;
+    const hasTests = old?.hasTests ?? false;
+    const hasReleases = old?.hasReleases ?? false;
+    const maturity = hasReadme * 15 + hasLicense * 10 + hasTests * 15 + hasCi * 15 + 10 + (ageDays <= 30 ? 10 : 0) + (commitCount >= 10 ? 10 : 0) + (languages.length >= 3 ? 5 : 0) + (hasReleases ? 10 : 0);
+    const missing = [[!hasReadme, 'README'], [!hasLicense, 'LICENSE'], [!hasTests, '测试'], [!hasCi, 'CI'], [ageDays > 30, '近期活跃'], [commitCount < 10, '持续提交'], [languages.length < 3, '技术广度'], [!hasReleases, '版本发布']].filter(([ok]) => ok).map(([, label]) => label);
+    const history = [...(old?.history || [])];
+    if (history[history.length - 1]?.date !== new Date().toISOString().slice(0, 10)) {
+      history.push({ date: new Date().toISOString().slice(0, 10), commits: commitCount, maturity, status, lastCommitAt });
+    }
+    projects.push({
+      id: old?.id || hash(`github:${repo.full_name}`), source: 'github', path: repo.html_url,
+      fullName: repo.full_name, name: repo.name, description: repo.description || '暂无项目描述',
+      branch: repo.default_branch, remote: repo.html_url, homepage: repo.homepage || '',
+      commitCount, lastCommitAt, firstCommitAt: repo.created_at, lastCommitMessage: `GitHub · ${repo.private ? '私有仓库' : '公开仓库'}`,
+      shortHash: '', languages, frameworks, fileCount: old?.fileCount || 0, status, ageDays, maturity, missing,
+      hasReadme, hasTests, hasCi, hasLicense, hasDocker: false, hasReleases,
+      isPrivate: repo.private, isFork: repo.fork, isArchived: repo.archived, stars: repo.stargazers_count,
+      pushedAt: repo.pushed_at, highlights: old?.highlights || [], history: history.slice(-120),
+      updatedAt: new Date().toISOString(), createdAt: old?.createdAt || new Date().toISOString()
+    });
+  }
+  return { projects, count: projects.length, skipped: repos.length - projects.length };
+}
+
 function buildEvents(oldProjects, newProjects) {
   const events = [];
   const oldMap = new Map(oldProjects.map(p => [p.id, p]));
@@ -314,6 +456,7 @@ function buildEvents(oldProjects, newProjects) {
     });
   }
   for (const old of oldProjects) {
+    if (old.source === 'github') continue;
     if (!newMap.has(old.id)) events.push({
       id: hash(`missing-${old.id}-${Date.now()}`), type: 'missing', date: new Date().toISOString(),
       projectId: old.id, projectName: old.name, title: `「${old.name}」不在本次扫描范围内`,
@@ -335,7 +478,7 @@ async function scanData(data) {
       for (const repo of repos) if (!repoPaths.includes(repo)) repoPaths.push(repo);
     }
     const oldProjects = data.projects || [];
-    const projects = [];
+    const projects = oldProjects.filter(p => p.source === 'github');
     for (let i = 0; i < repoPaths.length; i++) {
       const repoPath = repoPaths[i];
       const previous = oldProjects.find(p => p.path.toLowerCase() === repoPath.toLowerCase());
@@ -373,8 +516,8 @@ function buildMarkdown(data) {
   const totalCommits = data.projects.reduce((sum, p) => sum + p.commitCount, 0);
   const langs = [...new Set(data.projects.flatMap(p => p.languages.map(l => l.name)))];
   const avg = data.projects.length ? Math.round(data.projects.reduce((s, p) => s + p.maturity, 0) / data.projects.length) : 0;
-  lines.push('# 代鱼 · 项目与作品履历', '');
-  lines.push(`> 由迹线 Tracefolio 于 ${new Date().toLocaleString('zh-CN')} 从本地 Git 仓库自动整理`, '');
+  lines.push(`# ${profileName(data)} · 项目与作品履历`, '');
+  lines.push(`> 由迹线 Tracefolio 于 ${new Date().toLocaleString('zh-CN')} 从本地 Git 仓库与 GitHub 自动整理`, '');
   lines.push('## 能力概览', '');
   lines.push(`- 项目数量：${data.projects.length}`);
   lines.push(`- 累计提交：${totalCommits.toLocaleString()}`);
@@ -404,7 +547,7 @@ function buildMarkdown(data) {
     }
     lines.push('');
   }
-  lines.push('---', '所有项目信息均从本机仓库读取，未上传任何代码或提交记录。');
+  lines.push('---', '本地项目从本机仓库读取；GitHub 项目通过 GitHub API 读取。迹线不会上传你的代码或提交记录。');
   return lines.join('\n');
 }
 
@@ -430,6 +573,24 @@ function createWindow() {
 }
 
 app.whenReady().then(async () => {
+  if (process.argv.includes('--github-smoke-test')) {
+    try {
+      const data = emptyData();
+      let token = '';
+      try { token = (await execFileAsync('gh', ['auth', 'token'], { windowsHide: true, timeout: 10000 })).stdout.trim(); } catch {}
+      if (!token) throw new Error('GitHub CLI 未登录');
+      const account = await githubAccount(data, token);
+      await storeGithubToken(data, token);
+      const result = await importGithub(data, token);
+      await fsp.writeFile(process.env.TRACEFOLIO_SMOKE_OUTPUT || 'tracefolio-github-smoke.json', JSON.stringify({ account, ...result }, null, 2), 'utf8');
+      console.log(`GITHUB_SMOKE_OK account=${account.login} repos=${result.count}`);
+      app.quit();
+    } catch (err) {
+      console.error('GITHUB_SMOKE_FAILED', err);
+      app.exit(1);
+    }
+    return;
+  }
   if (process.argv.includes('--smoke-test')) {
     try {
       const root = process.env.TRACEFOLIO_SMOKE_ROOT;
@@ -456,6 +617,61 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });
 
+ipcMain.handle('github:status', async () => {
+  const data = await loadData();
+  if (!data.settings.githubToken) return { connected: false, account: null };
+  try {
+    return { connected: true, account: await githubAccount(data), cliAvailable: true };
+  } catch {
+    return { connected: false, account: data.settings.githubAccount || null, error: '登录已失效，请重新连接' };
+  }
+});
+ipcMain.handle('github:connect-cli', async () => {
+  const data = await loadData();
+  let token = '';
+  try { token = (await execFileAsync('gh', ['auth', 'token'], { windowsHide: true, timeout: 10000 })).stdout.trim(); } catch {}
+  if (!token) return { needsToken: true };
+  const account = await githubAccount(data, token);
+  await storeGithubToken(data, token);
+  return { account, needsToken: false };
+});
+ipcMain.handle('github:connect-token', async (_, token) => {
+  const value = String(token || '').trim();
+  if (!value) throw new Error('请输入 GitHub Personal Access Token');
+  const data = await loadData();
+  const account = await githubAccount(data, value);
+  await storeGithubToken(data, value);
+  return { account };
+});
+ipcMain.handle('github:disconnect', async () => {
+  const data = await loadData();
+  data.settings.githubToken = '';
+  data.settings.githubAccount = null;
+  data.projects = data.projects.filter(p => p.source !== 'github');
+  await saveData(data);
+  return true;
+});
+ipcMain.handle('github:sync', async () => {
+  if (githubSyncing) throw new Error('GitHub 同步正在进行');
+  githubSyncing = true;
+  try {
+    const data = await loadData();
+    const token = await readGithubToken(data);
+    if (!token) throw new Error('请先连接 GitHub');
+    const account = await githubAccount(data);
+    const result = await importGithub(data, token);
+    const oldProjects = data.projects || [];
+    const githubProjects = result.projects;
+    data.projects = [...oldProjects.filter(p => p.source !== 'github'), ...githubProjects]
+      .sort((a, b) => (b.lastCommitAt || '').localeCompare(a.lastCommitAt || ''));
+    const events = buildEvents(oldProjects.filter(p => p.source === 'github'), data.projects.filter(p => p.source === 'github'));
+    data.events = [...events, ...(data.events || [])].slice(0, 300);
+    data.lastGithubSyncAt = new Date().toISOString();
+    data.lastScanAt = data.lastScanAt || data.lastGithubSyncAt;
+    await saveData(data);
+    return { ...result, account, projects: githubProjects, events };
+  } finally { githubSyncing = false; }
+});
 ipcMain.handle('data:get', async () => loadData());
 ipcMain.handle('data:save', async (_, data) => { await saveData(data); return true; });
 ipcMain.handle('roots:add', async () => {
