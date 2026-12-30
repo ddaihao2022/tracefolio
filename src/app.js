@@ -306,10 +306,11 @@ function renderSettings() {
         <div class="settings-section"><h3>GitHub 项目</h3><p>连接后自动导入你有权访问的仓库，无需克隆到本地。与本地已有同名远程仓库自动去重。</p>${settings.githubAccount ? `<div class="root-item"><span>${icon('git')}</span><div class="root-path"><strong>${esc(settings.githubAccount.login)}</strong><span>已连接 · 上次同步 ${esc(state.data.lastGithubSyncAt ? formatDate(state.data.lastGithubSyncAt, true) : '尚未同步')}</span></div><button class="icon-btn" data-action="github" title="同步仓库">${icon('scan')}</button><button class="icon-btn" data-action="disconnect-github" title="断开连接">${icon('trash')}</button></div>` : '<div class="settings-note">尚未连接 GitHub。支持复用 GitHub CLI 登录，或使用只读 Personal Access Token。</div>'}<div class="settings-actions" style="margin-top:15px"><button class="button primary" data-action="github">${icon('git')}${settings.githubAccount ? '同步 GitHub 仓库' : '连接 GitHub'}</button></div></div>
         <div class="settings-section"><h3>个人资料</h3><p>未连接 GitHub 时可填写展示名称，用于问候与导出的作品履历。</p><div class="settings-actions"><input id="profileNameInput" class="profile-input" maxlength="60" placeholder="开发者" value="${esc(settings.profileName || '')}" /><button class="button secondary" data-action="save-profile">保存名称</button></div></div>
         <div class="settings-section"><h3>项目根目录</h3><p>迹线会在这些文件夹中递归寻找 Git 仓库，最多向下扫描 5 层，并自动跳过依赖与构建目录。</p><div class="root-list">${settings.roots.length ? settings.roots.map(root => `<div class="root-item"><span>${icon('folder')}</span><div class="root-path"><strong>${esc(root.split(/[\\/]/).filter(Boolean).pop() || root)}</strong><span>${esc(root)}</span></div><button class="icon-btn" data-open-root="${esc(root)}" title="打开文件夹">${icon('external')}</button><button class="icon-btn" data-remove-root="${esc(root)}" title="移除目录">${icon('trash')}</button></div>`).join('') : '<div class="settings-note">尚未添加项目目录。添加后即可开始扫描。</div>'}</div><div class="settings-actions" style="margin-top:15px"><button class="button primary" data-action="add-project">${icon('plus')}添加项目目录</button><button class="button secondary" data-action="scan">${icon('scan')}重新扫描</button></div></div>
+        <div class="settings-section"><h3>已移除项目</h3><p>移除的项目不会出现在作品库和履历中，重新扫描或同步时也会继续跳过。</p>${(settings.hiddenProjects || []).length ? `<div class="settings-note">已排除 ${settings.hiddenProjects.length} 条项目标识</div>` : '<div class="settings-note">当前没有已移除的项目。</div>'}<div class="settings-actions" style="margin-top:13px"><button class="button secondary small" data-action="restore-hidden" ${(settings.hiddenProjects || []).length ? '' : 'disabled'}>${icon('check')}恢复全部已移除项目</button></div></div>
         <div class="settings-section"><h3>导出与备份</h3><p>作品履历适合直接放进简历、作品集或升学材料；备份文件用于完整迁移迹线数据。</p><div class="settings-actions"><button class="button secondary" data-action="export-resume">${icon('download')}导出 Markdown 履历</button><button class="button secondary" data-action="export-backup">${icon('shield')}备份全部数据</button><button class="button secondary" data-action="copy-resume">${icon('copy')}复制履历文本</button></div></div>
         <div class="settings-section"><h3>本地数据位置</h3><p>数据使用原子写入保存，避免进程中断导致文件损坏。</p><div class="data-path" id="dataPath">${esc(state.appInfo?.dataPath || '读取中…')}</div><button class="button ghost small" data-action="open-data-path">${icon('external')}打开数据文件夹</button></div>
       </div>
-      <aside class="panel"><div class="settings-section"><h3>隐私承诺</h3><p>迹线是一款本地优先的桌面软件。</p><div class="settings-note">${icon('shield')}<div>本地扫描只读取 Git 元数据、文件名、依赖清单与 README。连接 GitHub 后仅通过官方 API 读取你有权访问的仓库信息，不会上传本地代码。Token 使用系统加密存储。</div></div></div><div class="settings-section"><h3>成熟度怎么算</h3><p>满分 100，来自 9 个可核验的工程信号。</p><div class="signal-list"><span class="signal">README 15</span><span class="signal">LICENSE 10</span><span class="signal">测试 15</span><span class="signal">CI 15</span><span class="signal">远程仓库 10</span><span class="signal">近期活跃 10</span><span class="signal">持续提交 10</span><span class="signal">技术广度 5</span><span class="signal">版本发布 10</span></div></div><div class="settings-section"><h3>关于迹线</h3><p>Version 1.1.0<br>为持续创造的人而做。</p></div></aside>
+      <aside class="panel"><div class="settings-section"><h3>隐私承诺</h3><p>迹线是一款本地优先的桌面软件。</p><div class="settings-note">${icon('shield')}<div>本地扫描只读取 Git 元数据、文件名、依赖清单与 README。连接 GitHub 后仅通过官方 API 读取你有权访问的仓库信息，不会上传本地代码。Token 使用系统加密存储。</div></div></div><div class="settings-section"><h3>成熟度怎么算</h3><p>满分 100，来自 9 个可核验的工程信号。</p><div class="signal-list"><span class="signal">README 15</span><span class="signal">LICENSE 10</span><span class="signal">测试 15</span><span class="signal">CI 15</span><span class="signal">远程仓库 10</span><span class="signal">近期活跃 10</span><span class="signal">持续提交 10</span><span class="signal">技术广度 5</span><span class="signal">版本发布 10</span></div></div><div class="settings-section"><h3>关于迹线</h3><p>Version 1.1.1<br>为持续创造的人而做。</p></div></aside>
     </div>`;
 }
 
@@ -339,6 +340,7 @@ function openProject(id) {
       <div class="drawer-section"><h3>工程信号</h3><div class="signal-list">${signals.map(([label, ok]) => `<span class="signal ${ok ? '' : 'missing'}">${ok ? '✓' : '○'} ${esc(label)}</span>`).join('')}</div>${p.missing.length ? `<p>最值得先补：${esc(p.missing.slice(0, 3).join('、'))}。</p>` : '<p>所有工程信号都已具备，可以重点打磨项目案例表达了。</p>'}</div>
       <div class="drawer-section"><h3>近期提交</h3><div class="commit-list">${p.highlights.length ? p.highlights.map(h => `<div class="commit-item"><i></i><span>${esc(h)}</span></div>`).join('') : '<p>这个仓库还没有提交记录。</p>'}</div></div>
       <div class="drawer-section"><h3>作品链接</h3>${p.remote ? `<div class="settings-actions"><button class="button secondary small" data-open-external="${esc(p.remote)}">${icon('external')}打开远程仓库</button></div>` : '<p>尚未配置远程仓库。项目仍然可以凭本地提交记录被统计。</p>'}${p.source !== 'github' ? `<div class="settings-actions" style="margin-top:10px"><button class="button secondary small" data-open-root="${esc(p.path)}">${icon('folder')}打开项目目录</button></div>` : p.homepage ? `<div class="settings-actions" style="margin-top:10px"><button class="button secondary small" data-open-external="${esc(p.homepage)}">${icon('external')}打开项目主页</button></div>` : ''}</div>
+      <div class="drawer-section"><h3>管理项目</h3><p>从作品库移除后，重新扫描或同步 GitHub 也不会再次导入；可在设置中恢复。</p><div class="settings-actions" style="margin-top:10px"><button class="button danger small" data-action="delete-project" data-id="${esc(p.id)}">${icon('trash')}从作品库移除</button></div></div>
     </div>`;
   document.body.append(backdrop, drawer);
   hydrateIcons(drawer);
@@ -556,6 +558,24 @@ async function handleAction(action, el) {
     state.data = await window.tracefolio.getData();
     render();
     toast('已断开 GitHub，本地项目已保留');
+    return;
+  }
+  if (action === 'delete-project') {
+    const id = el.dataset.id;
+    const project = state.data.projects.find(p => p.id === id);
+    if (!project || !confirm(`确定从作品库移除「${project.name}」？\n之后扫描或同步不会再次导入，可在设置中恢复。`)) return;
+    await window.tracefolio.deleteProject(id);
+    state.data = await window.tracefolio.getData();
+    closeDrawer();
+    render();
+    toast(`已移除「${project.name}」，可在设置中恢复`);
+    return;
+  }
+  if (action === 'restore-hidden') {
+    const count = await window.tracefolio.restoreHiddenProjects();
+    state.data = await window.tracefolio.getData();
+    render();
+    toast(`已恢复 ${count} 条排除项，下次扫描或同步将重新导入`);
     return;
   }
   if (action === 'save-profile') {

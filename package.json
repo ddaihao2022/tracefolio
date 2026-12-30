@@ -1,6 +1,6 @@
 {
   "name": "tracefolio",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "把散落的代码，自动变成拿得出手的作品证据",
   "main": "src/main.js",
   "author": "代鱼",

@@ -7,6 +7,8 @@ contextBridge.exposeInMainWorld('tracefolio', {
   removeRoot: (root) => ipcRenderer.invoke('roots:remove', root),
   openRoot: (root) => ipcRenderer.invoke('roots:open', root),
   scan: () => ipcRenderer.invoke('scan:run'),
+  deleteProject: (id) => ipcRenderer.invoke('projects:delete', id),
+  restoreHiddenProjects: () => ipcRenderer.invoke('projects:restore-hidden'),
   githubStatus: () => ipcRenderer.invoke('github:status'),
   connectGithubCli: () => ipcRenderer.invoke('github:connect-cli'),
   connectGithubToken: (token) => ipcRenderer.invoke('github:connect-token', token),

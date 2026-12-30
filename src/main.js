@@ -46,7 +46,7 @@ function emptyData() {
   return {
     version: 1,
     createdAt: new Date().toISOString(),
-    settings: { roots: [], autoScan: false, theme: 'light', githubAccount: null, githubToken: '', profileName: '' },
+    settings: { roots: [], autoScan: false, theme: 'light', githubAccount: null, githubToken: '', profileName: '', hiddenProjects: [] },
     projects: [],
     achievements: [],
     events: [],
@@ -69,12 +69,33 @@ async function loadData() {
 async function saveData(data) {
   await fsp.mkdir(path.dirname(DATA_FILE), { recursive: true });
   const temp = `${DATA_FILE}.tmp`;
-  await fsp.writeFile(temp, JSON.stringify(data, null, 2), 'utf8');
-  await fsp.rename(temp, DATA_FILE);
+  const content = JSON.stringify(data, null, 2);
+  let lastError;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try {
+      await fsp.writeFile(temp, content, 'utf8');
+      await fsp.rename(temp, DATA_FILE);
+      return;
+    } catch (err) {
+      lastError = err;
+      await new Promise(resolve => setTimeout(resolve, 80 * (attempt + 1)));
+    }
+  }
+  throw lastError;
 }
 
 function hash(value) {
   return crypto.createHash('sha1').update(value.toLowerCase()).digest('hex').slice(0, 12);
+}
+
+function isHiddenProject(data, project) {
+  const hidden = data.settings.hiddenProjects || [];
+  return [project.id, project.path, project.remote, project.fullName]
+    .filter(Boolean).some(value => hidden.includes(value));
+}
+
+function hideProjectKeys(project) {
+  return [project.id, project.path, project.remote, project.fullName].filter(Boolean);
 }
 
 function git(args, cwd) {
@@ -357,6 +378,7 @@ async function importGithub(data, token) {
       mainWindow.webContents.send('scan:progress', { current: index, total: repos.length, name: repo.name });
     }
     if (localRemotes.has(repo.html_url.toLowerCase())) continue;
+    if (isHiddenProject(data, { id: hash(`github:${repo.full_name}`), path: repo.html_url, remote: repo.html_url, fullName: repo.full_name })) continue;
     const old = previous.get(repo.full_name);
     let languages = old?.languages || [];
     if (!old || old.pushedAt !== repo.pushed_at) {
@@ -478,9 +500,10 @@ async function scanData(data) {
       for (const repo of repos) if (!repoPaths.includes(repo)) repoPaths.push(repo);
     }
     const oldProjects = data.projects || [];
-    const projects = oldProjects.filter(p => p.source === 'github');
+    const projects = oldProjects.filter(p => p.source === 'github' && !isHiddenProject(data, p));
     for (let i = 0; i < repoPaths.length; i++) {
       const repoPath = repoPaths[i];
+      if (isHiddenProject(data, { id: hash(repoPath), path: repoPath })) continue;
       const previous = oldProjects.find(p => p.path.toLowerCase() === repoPath.toLowerCase());
       try {
         projects.push(await analyzeRepo(repoPath, previous));
@@ -493,7 +516,8 @@ async function scanData(data) {
         });
       }
     }
-    const events = buildEvents(oldProjects, projects);
+    const visibleOld = oldProjects.filter(p => !isHiddenProject(data, p));
+    const events = buildEvents(visibleOld, projects);
     data.projects = projects.sort((a, b) => (b.lastCommitAt || '').localeCompare(a.lastCommitAt || ''));
     data.events = [...events, ...(data.events || [])].slice(0, 300);
     data.lastScanAt = new Date().toISOString();
@@ -573,6 +597,29 @@ function createWindow() {
 }
 
 app.whenReady().then(async () => {
+  if (process.argv.includes('--delete-smoke-test')) {
+    try {
+      const root = process.env.TRACEFOLIO_SMOKE_ROOT;
+      if (!root) throw new Error('缺少 TRACEFOLIO_SMOKE_ROOT');
+      const data = emptyData();
+      data.settings.roots = [root];
+      const first = await scanData(data);
+      if (first.scanned !== 1) throw new Error(`预期 1 个项目，实际 ${first.scanned}`);
+      const project = first.projects[0];
+      data.settings.hiddenProjects = hideProjectKeys(project);
+      const second = await scanData(data);
+      if (second.scanned !== 0) throw new Error('移除后重新扫描仍重新导入了项目');
+      data.settings.hiddenProjects = [];
+      const third = await scanData(data);
+      if (third.scanned !== 1) throw new Error('恢复排除项后未重新导入项目');
+      console.log('DELETE_SMOKE_OK hide=0 restore=1');
+      app.quit();
+    } catch (err) {
+      console.error('DELETE_SMOKE_FAILED', err);
+      app.exit(1);
+    }
+    return;
+  }
   if (process.argv.includes('--github-smoke-test')) {
     try {
       const data = emptyData();
@@ -664,13 +711,29 @@ ipcMain.handle('github:sync', async () => {
     const githubProjects = result.projects;
     data.projects = [...oldProjects.filter(p => p.source !== 'github'), ...githubProjects]
       .sort((a, b) => (b.lastCommitAt || '').localeCompare(a.lastCommitAt || ''));
-    const events = buildEvents(oldProjects.filter(p => p.source === 'github'), data.projects.filter(p => p.source === 'github'));
+    const events = buildEvents(oldProjects.filter(p => p.source === 'github' && !isHiddenProject(data, p)), data.projects.filter(p => p.source === 'github'));
     data.events = [...events, ...(data.events || [])].slice(0, 300);
     data.lastGithubSyncAt = new Date().toISOString();
     data.lastScanAt = data.lastScanAt || data.lastGithubSyncAt;
     await saveData(data);
     return { ...result, account, projects: githubProjects, events };
   } finally { githubSyncing = false; }
+});
+ipcMain.handle('projects:delete', async (_, id) => {
+  const data = await loadData();
+  const project = data.projects.find(p => p.id === id);
+  if (!project) return { deleted: false };
+  data.projects = data.projects.filter(p => p.id !== id);
+  data.settings.hiddenProjects = [...new Set([...(data.settings.hiddenProjects || []), ...hideProjectKeys(project)])];
+  await saveData(data);
+  return { deleted: true, name: project.name };
+});
+ipcMain.handle('projects:restore-hidden', async () => {
+  const data = await loadData();
+  const count = (data.settings.hiddenProjects || []).length;
+  data.settings.hiddenProjects = [];
+  await saveData(data);
+  return count;
 });
 ipcMain.handle('data:get', async () => loadData());
 ipcMain.handle('data:save', async (_, data) => { await saveData(data); return true; });
